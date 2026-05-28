@@ -1,0 +1,37 @@
+# Python 编译产物
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+
+# 虚拟环境
+.venv/
+venv/
+env/
+ENV/
+
+# PyInstaller 打包临时与产物
+# build/  临时编译目录
+# dist/   打包输出目录（exe 体积大，发布走 GitHub Releases 更合适）
+build/
+dist/
+*.manifest
+
+# 如希望保留 spec 文件用于复现打包配置，可注释下一行
+# *.spec
+
+# 工具运行时产物：程序运行时生成的路由备份，不应入库
+route_backup_*.json
+
+# 编辑器 / IDE 元数据
+.vscode/
+.idea/
+*.swp
+*.swo
+.DS_Store
+Thumbs.db
+
+# 日志与临时文件
+*.log
+*.tmp
+*.bak
