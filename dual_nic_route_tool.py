@@ -41,6 +41,8 @@ BACKUP_PREFIX = "route_backup_"
 BACKUP_SUFFIX = ".json"
 # 默认内网目标网段（多个网段用英文分号分隔）
 DEFAULT_LAN_NETWORKS = "10.0.0.0/8;172.16.0.0/12;192.168.0.0/16"
+APP_NAME = "双网卡路由配置工具"
+APP_VERSION = "1.1"
 
 # 默认路由守护参数
 # 配置完成后会进入守护阶段，多轮清理 DHCP 自动重新装入的"非外网默认路由"
@@ -50,6 +52,12 @@ GUARD_INTERVAL = 1.5        # 每轮间隔秒数（覆盖 DHCP 复活窗口）
 # Windows API 常量
 SW_SHOWNORMAL = 1                                                 # 窗口显示模式：正常
 CREATE_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)  # 子进程不弹出 cmd 窗口
+
+
+def resource_path(relative_path: str) -> str:
+    """返回资源文件路径，兼容源码运行和 PyInstaller 单文件模式"""
+    base_path = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
+    return os.path.join(base_path, relative_path)
 
 
 # ============================================================================
@@ -659,10 +667,15 @@ class App:
         # 主窗口引用
         self.root = root
         # 设置标题
-        self.root.title("双网卡路由配置工具")
+        self.root.title(f"{APP_NAME}  v{APP_VERSION}")
         # 初始尺寸与最小尺寸
-        self.root.geometry("840x580")
-        self.root.minsize(640, 480)
+        self.root.geometry("920x650")
+        self.root.minsize(760, 560)
+        self.root.configure(bg="#f4f7fb")
+        try:
+            self.root.iconbitmap(resource_path(os.path.join("assets", "app_icon.ico")))
+        except Exception:
+            pass
 
         # 当前网卡列表（每项为字典）
         self.interfaces = []
@@ -680,52 +693,174 @@ class App:
 
     def _build_ui(self):
         """构建顶部参数区、按钮区与日志区"""
-        # 顶部参数区
-        top = ttk.Frame(self.root, padding=10)
-        top.pack(fill=tk.X)
+        style = ttk.Style()
+        try:
+            style.theme_use("vista")
+        except tk.TclError:
+            pass
+        style.configure(".", font=("Microsoft YaHei UI", 10))
+        style.configure("Card.TFrame", background="#ffffff")
+        style.configure("Header.TFrame", background="#12314f")
+        style.configure("Header.TLabel", background="#12314f", foreground="#ffffff")
+        style.configure("Title.TLabel", background="#12314f", foreground="#ffffff",
+                        font=("Microsoft YaHei UI", 17, "bold"))
+        style.configure("SubTitle.TLabel", background="#12314f", foreground="#b8d4e8")
+        style.configure("Section.TLabel", background="#ffffff", foreground="#12314f",
+                        font=("Microsoft YaHei UI", 11, "bold"))
+        style.configure("Hint.TLabel", background="#ffffff", foreground="#6b7c8f",
+                        font=("Microsoft YaHei UI", 9))
+        style.configure("Status.TLabel", background="#ffffff", foreground="#247a57")
+        style.configure("Primary.TButton", font=("Microsoft YaHei UI", 10, "bold"),
+                        padding=(16, 8))
+        style.configure("Secondary.TButton", padding=(12, 7))
+
+        # 顶部品牌栏
+        header = ttk.Frame(self.root, style="Header.TFrame", padding=(22, 15))
+        header.pack(fill=tk.X)
+        title_box = ttk.Frame(header, style="Header.TFrame")
+        title_box.pack(side=tk.LEFT)
+        ttk.Label(title_box, text=APP_NAME, style="Title.TLabel").pack(anchor=tk.W)
+        ttk.Label(
+            title_box, text="让公网与内网各走各的路 · 自动备份，随时恢复",
+            style="SubTitle.TLabel"
+        ).pack(anchor=tk.W, pady=(2, 0))
+        ttk.Button(header, text="使用说明  ?", command=self.show_help,
+                   style="Secondary.TButton").pack(side=tk.RIGHT, padx=(12, 0))
+        ttk.Label(header, text=f"v{APP_VERSION}", style="Header.TLabel").pack(
+            side=tk.RIGHT, pady=8
+        )
+
+        # 参数卡片
+        top = ttk.Frame(self.root, style="Card.TFrame", padding=(22, 16))
+        top.pack(fill=tk.X, padx=18, pady=(18, 10))
+        ttk.Label(top, text="路由配置", style="Section.TLabel").grid(
+            row=0, column=0, columnspan=2, sticky=tk.W, pady=(0, 10)
+        )
 
         # 外网网卡下拉
-        ttk.Label(top, text="外网网卡:").grid(row=0, column=0, sticky=tk.W, pady=4)
-        self.wan_combo = ttk.Combobox(top, state="readonly", width=70)
-        self.wan_combo.grid(row=0, column=1, sticky=tk.EW, padx=5, pady=4)
+        ttk.Label(top, text="外网网卡").grid(row=1, column=0, sticky=tk.W, pady=6)
+        self.wan_combo = ttk.Combobox(top, state="readonly", width=70, font=("Microsoft YaHei UI", 10))
+        self.wan_combo.grid(row=1, column=1, sticky=tk.EW, padx=(14, 0), pady=6, ipady=3)
 
         # 内网网卡下拉
-        ttk.Label(top, text="内网网卡:").grid(row=1, column=0, sticky=tk.W, pady=4)
-        self.lan_combo = ttk.Combobox(top, state="readonly", width=70)
-        self.lan_combo.grid(row=1, column=1, sticky=tk.EW, padx=5, pady=4)
+        ttk.Label(top, text="内网网卡").grid(row=2, column=0, sticky=tk.W, pady=6)
+        self.lan_combo = ttk.Combobox(top, state="readonly", width=70, font=("Microsoft YaHei UI", 10))
+        self.lan_combo.grid(row=2, column=1, sticky=tk.EW, padx=(14, 0), pady=6, ipady=3)
 
         # 内网目标网段输入
-        ttk.Label(top, text="内网目标网段:").grid(row=2, column=0, sticky=tk.W, pady=4)
+        ttk.Label(top, text="内网目标网段").grid(row=3, column=0, sticky=tk.W, pady=6)
         self.lan_net_var = tk.StringVar(value=DEFAULT_LAN_NETWORKS)
         ttk.Entry(top, textvariable=self.lan_net_var).grid(
-            row=2, column=1, sticky=tk.EW, padx=5, pady=4
+            row=3, column=1, sticky=tk.EW, padx=(14, 0), pady=6, ipady=4
         )
+        ttk.Label(
+            top, text="多个网段请用英文分号分隔，例如：10.20.0.0/16;192.168.50.0/24",
+            style="Hint.TLabel"
+        ).grid(row=4, column=1, sticky=tk.W, padx=(14, 0), pady=(0, 2))
 
         # 第二列允许拉伸
         top.columnconfigure(1, weight=1)
 
         # 按钮区
-        btns = ttk.Frame(self.root, padding=(10, 0))
-        btns.pack(fill=tk.X)
+        btns = ttk.Frame(self.root, style="Card.TFrame", padding=(18, 10))
+        btns.pack(fill=tk.X, padx=18)
 
-        ttk.Button(btns, text="刷新网卡", command=self._refresh_interfaces).pack(side=tk.LEFT, padx=4)
-        ttk.Button(btns, text="一键配置", command=self.on_apply).pack(side=tk.LEFT, padx=4)
-        ttk.Button(btns, text="恢复原路由", command=self.on_restore).pack(side=tk.LEFT, padx=4)
-        ttk.Button(btns, text="清空日志", command=self._clear_log).pack(side=tk.LEFT, padx=4)
+        ttk.Button(btns, text="刷新网卡", command=self._refresh_interfaces,
+                   style="Secondary.TButton").pack(side=tk.LEFT, padx=(0, 8))
+        ttk.Button(btns, text="一键配置", command=self.on_apply,
+                   style="Primary.TButton").pack(side=tk.LEFT, padx=4)
+        ttk.Button(btns, text="恢复原路由", command=self.on_restore,
+                   style="Secondary.TButton").pack(side=tk.LEFT, padx=8)
+        ttk.Button(btns, text="清空日志", command=self._clear_log,
+                   style="Secondary.TButton").pack(side=tk.LEFT, padx=4)
         # 右侧权限提示
-        admin_text = "管理员权限：是" if is_admin() else "管理员权限：否"
-        ttk.Label(btns, text=admin_text).pack(side=tk.RIGHT, padx=4)
+        admin_text = "● 已获得管理员权限" if is_admin() else "● 未获得管理员权限"
+        ttk.Label(btns, text=admin_text, style="Status.TLabel").pack(side=tk.RIGHT, padx=4)
 
         # 日志区（带滚动条）
-        log_frame = ttk.LabelFrame(self.root, text="日志", padding=5)
-        log_frame.pack(fill=tk.BOTH, expand=True, padx=10, pady=10)
+        log_frame = ttk.LabelFrame(self.root, text="  操作日志  ", padding=8)
+        log_frame.pack(fill=tk.BOTH, expand=True, padx=18, pady=(12, 18))
 
         # 只读多行文本框，自带滚动条
         self.log_text = scrolledtext.ScrolledText(
             log_frame, wrap=tk.WORD, state="disabled",
-            font=("Consolas", 10)
+            font=("Consolas", 10), bg="#0f2233", fg="#d8e7f2",
+            insertbackground="#ffffff", relief=tk.FLAT, padx=10, pady=8
         )
         self.log_text.pack(fill=tk.BOTH, expand=True)
+
+    def show_help(self):
+        """在程序内显示完整使用说明"""
+        win = tk.Toplevel(self.root)
+        win.title(f"{APP_NAME} - 使用说明")
+        win.geometry("780x650")
+        win.minsize(660, 500)
+        win.transient(self.root)
+        try:
+            win.iconbitmap(resource_path(os.path.join("assets", "app_icon.ico")))
+        except Exception:
+            pass
+
+        container = ttk.Frame(win, padding=16)
+        container.pack(fill=tk.BOTH, expand=True)
+        ttk.Label(container, text="使用说明", font=("Microsoft YaHei UI", 16, "bold")).pack(anchor=tk.W)
+        ttk.Label(container, text="请先读完“如何选择网卡”和“恢复机制”，再执行配置。",
+                  foreground="#6b7c8f").pack(anchor=tk.W, pady=(2, 10))
+        text = scrolledtext.ScrolledText(
+            container, wrap=tk.WORD, font=("Microsoft YaHei UI", 10),
+            padx=14, pady=12, relief=tk.FLAT, bg="#f4f7fb"
+        )
+        text.pack(fill=tk.BOTH, expand=True)
+        help_content = """【这个工具做什么】
+本工具把 Windows 的默认公网流量固定交给“外网网卡”，把指定内网网段交给“内网网卡”。配置前会自动备份相关路由，失败时尝试回滚，也可手动恢复最近一次备份。
+
+【开始前】
+1. 适用于 Windows 10/11，需要管理员权限。
+2. 两块网卡应已连接，并能访问各自网关。
+3. 建议先退出 VPN、代理或其他会接管路由的软件。
+4. 若是远程操作，请确保修改路由不会切断当前远程连接。
+
+【如何选择网卡】
+• 外网网卡：能访问互联网的接口，例如办公 Wi-Fi、家庭宽带或公网以太网。
+• 内网网卡：用于访问单位内网、设备网或专用网络的接口。
+• 下拉项格式为“网卡名称 [默认网关] (接口索引)”。
+• 两项不能选择同一网卡；两块网卡都必须检测到 IPv4 网关。
+
+【内网目标网段】
+默认包含 10.0.0.0/8、172.16.0.0/12、192.168.0.0/16。多个网段使用英文或中文分号分隔。建议按实际需求填写更精确的网段，例如 10.20.0.0/16，以免把原本应走外网的私网地址错误导向内网。
+
+【一键配置】
+1. 点击“刷新网卡”，确认网卡列表是最新的。
+2. 选择外网网卡和内网网卡。
+3. 检查内网目标网段。
+4. 点击“一键配置”，不要在执行期间关闭程序。
+5. 等待日志出现“==== 双网卡路由配置完成 ====”。守护阶段约需 7.5 秒，用于清除 DHCP 重新加入的错误默认路由。
+
+配置结果：
+• 0.0.0.0/0 默认路由指向外网网关。
+• 填写的内网网段指向内网网关。
+• 路由为临时路由，Windows 重启后不会保留。
+
+【恢复原路由】
+点击“恢复原路由”会使用程序目录中最新的 route_backup_*.json 文件，先清理相关当前路由，再恢复备份内容。成功使用后的备份会被删除。若连续配置多次，每次仅能恢复到最近一次配置前的状态。
+
+【日志怎么看】
+“成功”表示命令已执行；“跳过/已存在”通常无需处理；“警告”表示部分操作未达到预期；出现“失败”或“异常”时，请不要反复配置，先尝试恢复并保存日志用于排查。
+
+【常见问题】
+• 未检测到网关：确认网卡已连接并重新“刷新网卡”；可用 --debug 运行源码查看解析结果。
+• 公网正常、内网不通：检查内网网关、目标网段和 route print -4 的实际结果。
+• 内网正常、公网不通：确认外网网卡选对且外网网关可达。
+• UAC 被取消：程序无法修改路由，请重新以管理员身份运行。
+• Windows Defender/SmartScreen 提示：这是未签名的独立工具，请仅从项目官方 Release 下载并自行核对来源。
+
+【安全提示】
+修改路由会短暂影响网络连接。本工具不修改 IP、DNS、防火墙或网卡启用状态。备份文件含本机路由与局域网地址信息，对外分享前请注意脱敏。
+"""
+        text.insert("1.0", help_content)
+        text.configure(state="disabled")
+        ttk.Button(container, text="我知道了", command=win.destroy,
+                   style="Primary.TButton").pack(anchor=tk.E, pady=(10, 0))
 
     # ---------------------- 日志相关 ----------------------
 
