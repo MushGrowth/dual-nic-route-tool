@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Dual NIC Route Tool</title>
+<style>
+:root { color-scheme: light; scroll-behavior: smooth; }
+body { margin:0; color:#16283b; background:#f2f6fa; font:16px/1.7 system-ui,sans-serif; }
+aside { position:fixed; inset:0 auto 0 0; width:16rem; box-sizing:border-box;
+         background:#102d48; color:#fff; padding:1rem; overflow:auto; }
+summary { cursor:pointer; font-weight:700; }
+nav ul { list-style:none; padding-left:.9rem; margin:.35rem 0; }
+nav a { display:block; color:#d8eafc; border-radius:4px; padding:.15rem .35rem;
+         text-decoration:none; overflow-wrap:anywhere; }
+nav a:hover,nav a[aria-current] { color:white; background:#275779; }
+main { box-sizing:border-box; margin-left:16rem; padding:1rem clamp(1rem,5vw,4rem) 4rem;
+        max-width:75rem; overflow-wrap:anywhere; }
+h1,h2,h3 { line-height:1.25; scroll-margin-top:1rem; }
+a { color:#135586; }
+code,pre { background:#e3ebf3; border-radius:4px; }
+code { padding:.1em .25em; }
+pre { padding:1rem; overflow:auto; }
+pre code { padding:0; }
+table { border-collapse:collapse; width:100%; }
+td,th { padding:.55rem .7rem; border:1px solid #b1c4d6; text-align:left; }
+th { background:#dce9f3; }
+@media(max-width:760px) {
+ aside { position:sticky; top:0; width:auto; max-height:42vh; z-index:1; }
+ main { margin-left:0; }
+ html { scroll-padding-top:43vh; }
+}
+@media(prefers-reduced-motion:reduce) { :root { scroll-behavior:auto; } }
+</style>
+<aside><details open><summary>Contents</summary>
+<nav aria-label="Contents"><ul><li><a href="#dual-nic-route-tool">Dual NIC Route Tool</a><ul><li><a href="#download-and-start">Download and start</a></li><li><a href="#switch-languages">Switch languages</a></li><li><a href="#configure-two-adapters">Configure two adapters</a><ul><li><a href="#1-check-connections-and-permissions">1. Check connections and permissions</a></li><li><a href="#2-choose-adapters">2. Choose adapters</a></li><li><a href="#3-enter-lan-destinations">3. Enter LAN destinations</a></li><li><a href="#4-apply-and-verify">4. Apply and verify</a></li></ul></li><li><a href="#restore-routes">Restore routes</a></li><li><a href="#troubleshoot">Troubleshoot</a></li><li><a href="#run-from-source-and-build">Run from source and build</a></li></ul></li></ul></nav></details></aside>
+<main>
+<p><a href="README.html">中文</a> | <a href="README_EN.html">English</a></p>
+<h1 id="dual-nic-route-tool">Dual NIC Route Tool</h1>
+<p>On Windows 10/11, send Internet traffic through one adapter and selected IPv4 destinations through another. The tool backs up relevant routes before applying changes and can attempt to restore the newest backup.</p>
+<p>Current version: <strong>V1.2</strong></p>
+<h2 id="download-and-start">Download and start</h2>
+<ol>
+<li>Download <code>dual-nic-route-tool-v1.2.exe</code> from the <a href="https://github.com/MushGrowth/dual-nic-route-tool/releases/tag/v1.2">V1.2 Release</a>. It is a single executable that requires no Python installation.</li>
+<li>Put the EXE in a writable folder, double-click it, and accept the Windows UAC prompt. Backups are saved alongside the program.</li>
+<li>If SmartScreen appears, check the source and the SHA256 listed on the Release. The EXE is unsigned.</li>
+</ol>
+<h2 id="switch-languages">Switch languages</h2>
+<p>Choose <strong>简体中文</strong> or <strong>English</strong> in the <strong>Language</strong> menu at the top of the main window. The window, adapter statuses, user guide, dialogs, and existing log entries update immediately. Your adapter selections and destinations stay in place. Windows-provided adapter names, raw system errors, and UAC prompts follow the system language.</p>
+<h2 id="configure-two-adapters">Configure two adapters</h2>
+<h3 id="1-check-connections-and-permissions">1. Check connections and permissions</h3>
+<p>Both adapters must be connected and able to reach their IPv4 gateways. Administrator access is required to write routes. When working remotely, check whether changing routes will disconnect your session. VPNs and proxies can override routes.</p>
+<h3 id="2-choose-adapters">2. Choose adapters</h3>
+<p>Select <strong>Refresh adapters</strong>, then make these selections:</p>
+<table>
+<thead>
+<tr>
+<th>Field</th>
+<th>Choose an adapter that</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Internet adapter</td>
+<td>Can reach the Internet</td>
+</tr>
+<tr>
+<td>LAN adapter</td>
+<td>Can reach the internal, device, or dedicated network</td>
+</tr>
+</tbody>
+</table>
+<p>Each entry shows the adapter name, default gateway, and interface index. Choose different adapters with IPv4 gateways and interface indexes.</p>
+<h3 id="3-enter-lan-destinations">3. Enter LAN destinations</h3>
+<p>The default is:</p>
+<pre><code class="language-text">10.0.0.0/8;172.16.0.0/12;192.168.0.0/16
+</code></pre>
+<p>Separate networks with ASCII or Chinese semicolons. Use the most specific ranges you need, such as <code>10.20.0.0/16;192.168.50.0/24</code>. A single IPv4 address can omit <code>/32</code>.</p>
+<h3 id="4-apply-and-verify">4. Apply and verify</h3>
+<p>Select <strong>Apply routes</strong>, wait for “==== Dual NIC route configuration finished ====”, and check for warnings or failures. The tool backs up active IPv4 default and private routes, then recreates the Internet default route and adds the LAN destinations. If adding a route fails, it attempts to roll back. It then checks five times at 1.5-second intervals to try to remove non-Internet default routes re-added by DHCP.</p>
+<p>Windows prefers more specific routes, then compares metrics. Use <code>route print -4</code> and actual connectivity to verify that traffic uses the intended adapter. The routes are temporary and need to be reapplied after Windows restarts.</p>
+<h2 id="restore-routes">Restore routes</h2>
+<p>Select <strong>Restore routes</strong> and confirm. The tool reads the newest <code>route_backup_*.json</code> alongside the program, removes default routes and destinations listed in that backup, and restores entries one at a time. If you applied routes several times, each restoration reads only the newest backup.</p>
+<p>This version can delete the backup even if some entries fail to restore. Copy it first if you need to keep it. Added routes missing from the backup may remain. Check the failure count in the log and verify the actual routing table.</p>
+<h2 id="troubleshoot">Troubleshoot</h2>
+<ul>
+<li><strong>Adapter or gateway missing</strong>: Check the connection, then refresh. When running from source, use <code>python dual_nic_route_tool.py --debug</code> to inspect interface indexes, parsed adapters, and raw gateway output.</li>
+<li><strong>Internet works, LAN does not</strong>: Check that the destination is covered by the configured networks, verify that the LAN gateway is reachable, and inspect the interface column in <code>route print -4</code>.</li>
+<li><strong>LAN works, Internet does not</strong>: Verify the Internet adapter and gateway and check the default route.</li>
+<li><strong>Metric is above 1</strong>: Windows may add an interface metric. More specific routes still take priority.</li>
+<li><strong>DHCP re-adds a default route</strong>: The tool checks only for about 7.5 seconds after applying routes. If the problem returns later, check DHCP or gateway settings with your network administrator.</li>
+</ul>
+<p>Changing routes can briefly interrupt connectivity. The tool does not change IP addresses, DNS, or firewall settings. Redact logs and backups before sharing.</p>
+<h2 id="run-from-source-and-build">Run from source and build</h2>
+<p>Source execution requires Windows, Python 3.8+, and Tkinter. The program uses only the Python standard library:</p>
+<pre><code class="language-powershell">python dual_nic_route_tool.py
+python dual_nic_route_tool.py --lang=en
+</code></pre>
+<p>Install PyInstaller for packaging, then run this from the project root:</p>
+<pre><code class="language-powershell">python -m PyInstaller --clean --noconfirm &quot;双网卡路由配置工具.spec&quot;
+</code></pre>
+<p>The local output is <code>./dist/双网卡路由配置工具.exe</code>. The spec sets single-file packaging, no console, administrator access, and the ICO icon. Application strings are in <code>./route_tool_i18n.py</code>. See <a href="LICENSE">LICENSE</a> for license terms.</p>
+</main>
+<script>
+const links = [...document.querySelectorAll('nav a')];
+const headings = links.map(link => document.getElementById(decodeURIComponent(link.hash.slice(1))));
+const sidebar = document.querySelector('aside');
+const narrow = matchMedia('(max-width:760px)');
+if (narrow.matches) sidebar.querySelector('details').open = false;
+function highlight() {
+  const top = (narrow.matches ? sidebar.getBoundingClientRect().bottom : 0) + 28;
+  let active = 0;
+  headings.forEach((heading, index) => {
+    if (heading.getBoundingClientRect().top <= top) active = index;
+  });
+  if (innerHeight + scrollY >= document.documentElement.scrollHeight - 2 && scrollY > 0) {
+    active = headings.length - 1;
+  }
+  links.forEach((link, index) => {
+    if (index === active) link.setAttribute('aria-current', 'location');
+    else link.removeAttribute('aria-current');
+  });
+}
+addEventListener('scroll', highlight, {passive:true});
+addEventListener('resize', highlight);
+sidebar.querySelector('details').addEventListener('toggle', highlight);
+highlight();
+</script>
+</html>

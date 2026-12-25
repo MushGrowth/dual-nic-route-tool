@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>双网卡路由配置工具</title>
+<style>
+:root { color-scheme: light; scroll-behavior: smooth; }
+body { margin:0; color:#16283b; background:#f2f6fa; font:16px/1.7 system-ui,sans-serif; }
+aside { position:fixed; inset:0 auto 0 0; width:16rem; box-sizing:border-box;
+         background:#102d48; color:#fff; padding:1rem; overflow:auto; }
+summary { cursor:pointer; font-weight:700; }
+nav ul { list-style:none; padding-left:.9rem; margin:.35rem 0; }
+nav a { display:block; color:#d8eafc; border-radius:4px; padding:.15rem .35rem;
+         text-decoration:none; overflow-wrap:anywhere; }
+nav a:hover,nav a[aria-current] { color:white; background:#275779; }
+main { box-sizing:border-box; margin-left:16rem; padding:1rem clamp(1rem,5vw,4rem) 4rem;
+        max-width:75rem; overflow-wrap:anywhere; }
+h1,h2,h3 { line-height:1.25; scroll-margin-top:1rem; }
+a { color:#135586; }
+code,pre { background:#e3ebf3; border-radius:4px; }
+code { padding:.1em .25em; }
+pre { padding:1rem; overflow:auto; }
+pre code { padding:0; }
+table { border-collapse:collapse; width:100%; }
+td,th { padding:.55rem .7rem; border:1px solid #b1c4d6; text-align:left; }
+th { background:#dce9f3; }
+@media(max-width:760px) {
+ aside { position:sticky; top:0; width:auto; max-height:42vh; z-index:1; }
+ main { margin-left:0; }
+ html { scroll-padding-top:43vh; }
+}
+@media(prefers-reduced-motion:reduce) { :root { scroll-behavior:auto; } }
+</style>
+<aside><details open><summary>目录</summary>
+<nav aria-label="目录"><ul><li><a href="#双网卡路由配置工具">双网卡路由配置工具</a><ul><li><a href="#下载与启动">下载与启动</a></li><li><a href="#切换语言">切换语言</a></li><li><a href="#配置双网卡">配置双网卡</a><ul><li><a href="#1-确认连接与权限">1. 确认连接与权限</a></li><li><a href="#2-选择网卡">2. 选择网卡</a></li><li><a href="#3-填写内网目标网段">3. 填写内网目标网段</a></li><li><a href="#4-应用并核对">4. 应用并核对</a></li></ul></li><li><a href="#恢复原路由">恢复原路由</a></li><li><a href="#排查问题">排查问题</a></li><li><a href="#运行源码与构建">运行源码与构建</a></li></ul></li></ul></nav></details></aside>
+<main>
+<p><a href="README.html">中文</a> | <a href="README_EN.html">English</a></p>
+<h1 id="双网卡路由配置工具">双网卡路由配置工具</h1>
+<p>在 Windows 10/11 上，让互联网流量走外网网卡，让指定的 IPv4 目标走内网网卡。配置前备份相关路由，也可从最近一次备份尝试恢复。</p>
+<p>当前版本：<strong>V1.2</strong></p>
+<h2 id="下载与启动">下载与启动</h2>
+<ol>
+<li>在 <a href="https://github.com/MushGrowth/dual-nic-route-tool/releases/tag/v1.2">V1.2 Release</a> 下载 <code>dual-nic-route-tool-v1.2.exe</code>。这是单文件程序，无需安装 Python。</li>
+<li>把 EXE 放在可写目录，双击运行并允许 Windows UAC 管理员授权。备份会存到程序同级目录。</li>
+<li>如遇 SmartScreen 提示，请先确认来源和 Release 中的 SHA256。EXE 未签名。</li>
+</ol>
+<h2 id="切换语言">切换语言</h2>
+<p>在主窗口顶部的“语言”下拉框选择 <strong>简体中文</strong> 或 <strong>English</strong>。窗口、网卡状态、内置说明、提示框和已有日志会立即更新，已选网卡和填写的网段会保留。Windows 提供的网卡名称、系统错误原文、UAC 提示按系统语言显示。</p>
+<h2 id="配置双网卡">配置双网卡</h2>
+<h3 id="1-确认连接与权限">1. 确认连接与权限</h3>
+<p>两块网卡都要已连接，且各自的 IPv4 网关可达。程序需要管理员权限才能写路由。远程操作前确认改路由不会断开当前连接。VPN 或代理可能接管路由。</p>
+<h3 id="2-选择网卡">2. 选择网卡</h3>
+<p>点击“刷新网卡”，再选择：</p>
+<table>
+<thead>
+<tr>
+<th>字段</th>
+<th>选择条件</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>外网网卡</td>
+<td>能访问互联网</td>
+</tr>
+<tr>
+<td>内网网卡</td>
+<td>能访问单位内网、设备网或专用网络</td>
+</tr>
+</tbody>
+</table>
+<p>下拉项显示“网卡名称 [默认网关] (接口索引)”。两项必须是不同网卡，且都有 IPv4 网关和接口索引。</p>
+<h3 id="3-填写内网目标网段">3. 填写内网目标网段</h3>
+<p>默认值如下：</p>
+<pre><code class="language-text">10.0.0.0/8;172.16.0.0/12;192.168.0.0/16
+</code></pre>
+<p>支持中文或英文分号。尽量填写实际要访问的精确范围，例如 <code>10.20.0.0/16;192.168.50.0/24</code>。单个 IPv4 地址可省略 <code>/32</code>。</p>
+<h3 id="4-应用并核对">4. 应用并核对</h3>
+<p>点击“一键配置”，等待日志出现“==== 双网卡路由配置完成 ====”并检查是否有警告或失败。程序先备份活动 IPv4 默认路由与私网路由，再重建外网默认路由和内网目标路由。新增路由失败时会尝试回滚。随后检查 5 轮，每轮相隔 1.5 秒，尝试清除 DHCP 重新加回的非外网默认路由。</p>
+<p>Windows 优先匹配更具体的网段，再比较跃点数。用 <code>route print -4</code> 检查路由，用实际访问确认目标走了正确网卡。程序添加的是临时路由，重启 Windows 后需重新配置。</p>
+<h2 id="恢复原路由">恢复原路由</h2>
+<p>点击“恢复原路由”并确认，程序读取同级目录中最新的 <code>route_backup_*.json</code>，清理默认路由和备份涉及的目标，再逐条恢复。连续配置多次时，每次恢复只读取最近一份备份。</p>
+<p>当前版本即使有条目恢复失败，也可能删除备份。需要保留时，请在恢复前另存一份。未列入备份的新增路由也可能残留。恢复后检查日志中的失败数和实际路由表。</p>
+<h2 id="排查问题">排查问题</h2>
+<ul>
+<li><strong>网卡或网关没出现</strong>：确认连接后刷新。源码运行时用 <code>python dual_nic_route_tool.py --debug</code> 查看接口索引、解析结果和原始网关输出。</li>
+<li><strong>公网通，内网不通</strong>：检查目标是否落在所填网段内，确认内网网关可达，并检查 <code>route print -4</code> 的接口列。</li>
+<li><strong>内网通，公网不通</strong>：确认外网网卡和网关选对，检查默认路由。</li>
+<li><strong>跃点数大于 1</strong>：Windows 可能叠加接口跃点数。更具体的路由仍优先。</li>
+<li><strong>DHCP 再次加入默认路由</strong>：程序只在配置后的约 7.5 秒内巡检。若之后仍反复出现，和网络管理员核对 DHCP 或网关设置。</li>
+</ul>
+<p>改路由可能短暂断网。程序不修改 IP、DNS 或防火墙。对外分享日志和备份前请脱敏。</p>
+<h2 id="运行源码与构建">运行源码与构建</h2>
+<p>源码需要 Windows 上的 Python 3.8+ 和 Tkinter，程序运行只用标准库：</p>
+<pre><code class="language-powershell">python dual_nic_route_tool.py
+python dual_nic_route_tool.py --lang=en
+</code></pre>
+<p>打包时安装 PyInstaller，然后在项目根目录执行：</p>
+<pre><code class="language-powershell">python -m PyInstaller --clean --noconfirm &quot;双网卡路由配置工具.spec&quot;
+</code></pre>
+<p>本地产物为 <code>./dist/双网卡路由配置工具.exe</code>。spec 包含单文件、无控制台、管理员权限和 ICO 图标。应用文案位于 <code>./route_tool_i18n.py</code>，许可证见 <a href="LICENSE">LICENSE</a>。</p>
+</main>
+<script>
+const links = [...document.querySelectorAll('nav a')];
+const headings = links.map(link => document.getElementById(decodeURIComponent(link.hash.slice(1))));
+const sidebar = document.querySelector('aside');
+const narrow = matchMedia('(max-width:760px)');
+if (narrow.matches) sidebar.querySelector('details').open = false;
+function highlight() {
+  const top = (narrow.matches ? sidebar.getBoundingClientRect().bottom : 0) + 28;
+  let active = 0;
+  headings.forEach((heading, index) => {
+    if (heading.getBoundingClientRect().top <= top) active = index;
+  });
+  if (innerHeight + scrollY >= document.documentElement.scrollHeight - 2 && scrollY > 0) {
+    active = headings.length - 1;
+  }
+  links.forEach((link, index) => {
+    if (index === active) link.setAttribute('aria-current', 'location');
+    else link.removeAttribute('aria-current');
+  });
+}
+addEventListener('scroll', highlight, {passive:true});
+addEventListener('resize', highlight);
+sidebar.querySelector('details').addEventListener('toggle', highlight);
+highlight();
+</script>
+</html>

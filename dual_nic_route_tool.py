@@ -26,7 +26,9 @@ import time                     # 守护循环的间隔睡眠
 
 # Tkinter 图形库
 import tkinter as tk
-from tkinter import ttk, scrolledtext, messagebox
+from tkinter import ttk, scrolledtext
+
+from route_tool_i18n import DEFAULT_LANGUAGE, LANGUAGES, translate
 
 
 # ============================================================================
@@ -41,8 +43,7 @@ BACKUP_PREFIX = "route_backup_"
 BACKUP_SUFFIX = ".json"
 # 默认内网目标网段（多个网段用英文分号分隔）
 DEFAULT_LAN_NETWORKS = "10.0.0.0/8;172.16.0.0/12;192.168.0.0/16"
-APP_NAME = "双网卡路由配置工具"
-APP_VERSION = "1.1"
+APP_VERSION = "1.2"
 
 # 默认路由守护参数
 # 配置完成后会进入守护阶段，多轮清理 DHCP 自动重新装入的"非外网默认路由"
@@ -74,20 +75,14 @@ def is_admin() -> bool:
         return False
 
 
-def run_as_admin() -> int:
+def run_as_admin(language=DEFAULT_LANGUAGE) -> int:
     """以管理员身份重新启动当前脚本，返回 ShellExecuteW 的返回值（>32 表示成功）"""
-    # 默认使用当前 Python 解释器作为可执行
     exe = sys.executable
-    # PyInstaller 打包后 sys.frozen 为 True，此时 sys.executable 即为程序自身
-    if getattr(sys, "frozen", False):
-        # 直接重启自身可执行文件，仅传递原参数
-        params = " ".join(f'"{a}"' for a in sys.argv[1:])
-    else:
-        # 普通 .py 脚本：python.exe + 脚本绝对路径 + 原参数
-        script = os.path.abspath(sys.argv[0])
-        params = '"{}"'.format(script)
-        if len(sys.argv) > 1:
-            params += " " + " ".join(f'"{a}"' for a in sys.argv[1:])
+    args = [arg for arg in sys.argv[1:] if not arg.startswith("--lang=")]
+    args.append(f"--lang={language}")
+    if not getattr(sys, "frozen", False):
+        args.insert(0, os.path.abspath(sys.argv[0]))
+    params = subprocess.list2cmdline(args)
     try:
         # runas 动词触发 UAC 提权弹窗
         ret = ctypes.windll.shell32.ShellExecuteW(
@@ -430,11 +425,11 @@ def _guard_default_routes(wan_gw, log, rounds=GUARD_ROUNDS, interval=GUARD_INTER
 
     参数：
       wan_gw   : 期望保留的外网默认网关
-      log      : 日志输出函数 (msg) -> None
+      log      : 日志事件回调 (key, **values) -> None
       rounds   : 守护轮次（建议 3~6 之间）
       interval : 每轮间隔秒数（DHCP 复活通常发生在 1~3 秒内）
     """
-    log(f"启动默认路由守护：{rounds} 轮 × {interval}s（仅保留外网网关 {wan_gw}）...")
+    log("guard_start", rounds=rounds, interval=interval, gateway=wan_gw)
     # 累计清理计数，便于结束时输出汇总
     cleaned_total = 0
     # 循环 N 轮
@@ -450,7 +445,7 @@ def _guard_default_routes(wan_gw, log, rounds=GUARD_ROUNDS, interval=GUARD_INTER
         ]
         # 本轮干净则跳过
         if not bad:
-            log(f"  [第 {i}/{rounds} 轮] 路由表干净 ✓")
+            log("guard_clean", current=i, rounds=rounds)
             continue
         # 对每条非法默认路由按网关精确删除（不会误伤外网默认路由）
         for r in bad:
@@ -458,12 +453,12 @@ def _guard_default_routes(wan_gw, log, rounds=GUARD_ROUNDS, interval=GUARD_INTER
             code, out, err = run_command(cmd)
             if code == 0:
                 cleaned_total += 1
-                log(f"  [第 {i}/{rounds} 轮] 清理 0.0.0.0 -> {r['gateway']} ✓")
+                log("guard_removed", current=i, rounds=rounds, gateway=r["gateway"])
             else:
                 msg = (out + err).strip()
-                log(f"  [第 {i}/{rounds} 轮] 清理 0.0.0.0 -> {r['gateway']} 失败: {msg}")
+                log("guard_failed", current=i, rounds=rounds, gateway=r["gateway"], detail=msg)
     # 守护阶段汇总
-    log(f"默认路由守护结束，累计清理 {cleaned_total} 条非外网默认路由")
+    log("guard_end", count=cleaned_total)
 
 
 def apply_dual_routes(wan_if_idx, wan_gw, lan_if_idx, lan_gw, lan_networks, log):
@@ -475,20 +470,20 @@ def apply_dual_routes(wan_if_idx, wan_gw, lan_if_idx, lan_gw, lan_networks, log)
       lan_if_idx  : 内网接口索引
       lan_gw      : 内网网关 IP
       lan_networks: 内网网段列表字符串（用 ; 分隔）
-      log         : 日志输出函数 (msg) -> None
+      log         : 日志事件回调 (key, **values) -> None
     """
-    log("==== 开始配置双网卡路由 ====")
-    log(f"外网: gw={wan_gw}  if={wan_if_idx}")
-    log(f"内网: gw={lan_gw}  if={lan_if_idx}")
-    log(f"内网目标网段: {lan_networks}")
+    log("apply_start")
+    log("wan_details", gateway=wan_gw, index=wan_if_idx)
+    log("lan_details", gateway=lan_gw, index=lan_if_idx)
+    log("network_details", networks=lan_networks)
 
     try:
         # 1) 备份当前相关路由（默认路由 + 私网段路由）
         backup_file, backup_data = backup_routes()
-        log(f"已备份 {len(backup_data)} 条路由 -> {backup_file}")
+        log("backed_up", count=len(backup_data), file=backup_file)
 
         # 2) 删除现有所有默认路由（route delete 0.0.0.0 一次性清掉所有匹配项）
-        log("删除现有默认路由 ...")
+        log("delete_defaults")
         # 最多重试 5 次，避免极端情况无限循环
         for _ in range(5):
             cur = get_routes()
@@ -496,21 +491,21 @@ def apply_dual_routes(wan_if_idx, wan_gw, lan_if_idx, lan_gw, lan_networks, log)
                 break
             code, out, err = run_command(["route", "delete", "0.0.0.0"])
             if code != 0:
-                log(f"  [警告] route delete 0.0.0.0 返回码 {code}: {(out + err).strip()}")
+                log("delete_warning", code=code, detail=(out + err).strip())
                 break
-            log("  [成功] 删除一组默认路由")
+            log("deleted_defaults")
 
         # 3) 添加新的默认路由（指向外网网卡）
         cmd = ["route", "add", "0.0.0.0", "mask", "0.0.0.0",
                wan_gw, "metric", "1", "if", str(wan_if_idx)]
-        log(f"添加默认路由: {' '.join(cmd[1:])}")
+        log("add_default", command=" ".join(cmd[1:]))
         code, out, err = run_command(cmd)
         if code != 0:
-            log(f"  [失败] {(out + err).strip() or 'route add 失败'}")
-            log("配置失败，开始回滚 ...")
+            log("add_failed", detail=(out + err).strip() or code)
+            log("rollback_start")
             restore_routes(log)
             return False
-        log("  [成功]")
+        log("log_ok")
 
         # 4) 逐个内网网段添加路由（指向内网网卡）
         # 同时支持中英文分号，避免用户误用
@@ -518,69 +513,69 @@ def apply_dual_routes(wan_if_idx, wan_gw, lan_if_idx, lan_gw, lan_networks, log)
         for net in nets:
             parsed = parse_network(net)
             if not parsed:
-                log(f"  [跳过] 无效网段: {net}")
+                log("invalid_network", network=net)
                 continue
             net_addr, mask = parsed
             cmd = ["route", "add", net_addr, "mask", mask,
                    lan_gw, "metric", "1", "if", str(lan_if_idx)]
-            log(f"添加内网路由: {' '.join(cmd[1:])}")
+            log("add_lan", command=" ".join(cmd[1:]))
             code, out, err = run_command(cmd)
             if code != 0:
                 msg = (out + err).strip()
                 # 路由已存在视为成功（避免触发回滚）
                 if "已存在" in msg or "object already exists" in msg.lower():
-                    log("  [跳过] 该路由已存在")
+                    log("route_exists")
                     continue
-                log(f"  [失败] {msg or 'route add 失败'}")
-                log("配置失败，开始回滚 ...")
+                log("add_failed", detail=msg or code)
+                log("rollback_start")
                 restore_routes(log)
                 return False
-            log("  [成功]")
+            log("log_ok")
 
         # 5) 默认路由守护：DHCP 可能在删除后重新装入内网默认路由，多轮清理
         _guard_default_routes(wan_gw, log)
 
-        log("==== 双网卡路由配置完成 ====")
+        log("apply_end")
         return True
     except Exception as e:
         # 兜底异常处理：尝试回滚
-        log(f"[异常] {e}")
-        log("发生异常，尝试回滚 ...")
+        log("exception", detail=e)
+        log("rollback_start")
         try:
             restore_routes(log)
         except Exception as e2:
-            log(f"[异常] 回滚失败: {e2}")
+            log("rollback_failed", detail=e2)
         return False
 
 
 def restore_routes(log):
     """从最新备份文件恢复路由"""
-    log("==== 开始恢复路由 ====")
+    log("restore_start")
     backup_file = find_latest_backup()
     if not backup_file:
-        log("未找到任何备份文件，无法恢复")
+        log("no_backup")
         return False
-    log(f"使用备份文件: {backup_file}")
+    log("use_backup", file=backup_file)
 
     # 读取备份
     try:
         with open(backup_file, "r", encoding="utf-8") as f:
             backup = json.load(f)
     except Exception as e:
-        log(f"读取备份文件失败: {e}")
+        log("read_backup_failed", detail=e)
         return False
 
     # 1) 清理当前所有默认路由
-    log("清理当前默认路由 ...")
+    log("delete_defaults")
     for _ in range(5):
         cur = get_routes()
         if not any(r["dest"] == "0.0.0.0" for r in cur):
             break
         code, out, err = run_command(["route", "delete", "0.0.0.0"])
         if code != 0:
-            log(f"  [警告] route delete 0.0.0.0 返回码 {code}: {(out + err).strip()}")
+            log("delete_warning", code=code, detail=(out + err).strip())
             break
-        log("  [成功] 删除一组默认路由")
+        log("deleted_defaults")
 
     # 2) 清理备份中私网段路由（先删后加，避免冲突）
     targets = set()
@@ -588,24 +583,24 @@ def restore_routes(log):
         if r.get("dest") and r.get("dest") != "0.0.0.0":
             targets.add((r["dest"], r.get("mask", "")))
     if targets:
-        log("清理备份相关的私网段路由 ...")
+        log("delete_targets")
         for dest, mask in targets:
             cmd = ["route", "delete", dest]
             if mask:
                 cmd.extend(["mask", mask])
             code, out, err = run_command(cmd)
             if code == 0:
-                log(f"  [成功] 删除 {dest}/{mask}")
+                log("target_deleted", dest=dest, mask=mask)
             else:
                 msg = (out + err).strip()
                 # 路由不存在视为正常情况
                 if "找不到" in msg or "could not be found" in msg.lower() or not msg:
                     pass
                 else:
-                    log(f"  [警告] 删除 {dest}/{mask}: {msg}")
+                    log("target_delete_warning", dest=dest, mask=mask, detail=msg)
 
     # 3) 逐条恢复备份中的原始路由
-    log("恢复备份中的路由 ...")
+    log("restore_backup")
     success = 0
     failed = 0
     for r in backup:
@@ -631,28 +626,28 @@ def restore_routes(log):
 
         code, out, err = run_command(cmd)
         if code == 0:
-            log(f"  [成功] {' '.join(cmd[1:])}")
+            log("restore_ok", command=" ".join(cmd[1:]))
             success += 1
         else:
             msg = (out + err).strip()
             # "已存在"视为成功（系统已自动恢复或本就存在）
             if "已存在" in msg or "object already exists" in msg.lower():
-                log(f"  [跳过] 已存在: {dest}/{mask}")
+                log("restore_exists", dest=dest, mask=mask)
                 success += 1
             else:
-                log(f"  [失败] {' '.join(cmd[1:])}: {msg}")
+                log("restore_failed", command=" ".join(cmd[1:]), detail=msg)
                 failed += 1
 
-    log(f"恢复完成：成功 {success} 条，失败 {failed} 条")
+    log("restore_summary", success=success, failed=failed)
 
     # 4) 删除备份文件，避免重复恢复
     try:
         os.remove(backup_file)
-        log(f"已删除备份文件: {backup_file}")
+        log("backup_deleted", file=backup_file)
     except Exception as e:
-        log(f"删除备份文件失败: {e}")
+        log("backup_delete_failed", detail=e)
 
-    log("==== 路由恢复完成 ====")
+    log("restore_end")
     return failed == 0
 
 
@@ -661,43 +656,42 @@ def restore_routes(log):
 # ============================================================================
 
 class App:
-    """主窗口应用类"""
-
-    def __init__(self, root: tk.Tk):
-        # 主窗口引用
+    def __init__(self, root: tk.Tk, language=DEFAULT_LANGUAGE):
         self.root = root
-        # 设置标题
-        self.root.title(f"{APP_NAME}  v{APP_VERSION}")
-        # 初始尺寸与最小尺寸
+        self.language = language
         self.root.geometry("920x650")
-        self.root.minsize(760, 560)
         self.root.configure(bg="#f4f7fb")
-        try:
-            self.root.iconbitmap(resource_path(os.path.join("assets", "app_icon.ico")))
-        except Exception:
-            pass
-
-        # 当前网卡列表（每项为字典）
+        self._set_icon(root)
         self.interfaces = []
-        # 后台线程到 UI 的日志通道
         self.log_queue = queue.Queue()
+        self.log_history = []
+        self.labels = {}
+        self.help_window = None
 
-        # 构建界面
         self._build_ui()
-        # 启动时自动拉取网卡
+        self._localize()
         self._refresh_interfaces()
-        # 启动日志轮询
         self._poll_log_queue()
 
-    # ---------------------- UI 构建 ----------------------
+    def t(self, key, **values):
+        return translate(self.language, key, **values)
 
-    def _build_ui(self):
-        """构建顶部参数区、按钮区与日志区"""
-        style = ttk.Style()
+    @staticmethod
+    def _set_icon(window):
         try:
-            style.theme_use("vista")
+            window.iconbitmap(resource_path(os.path.join("assets", "app_icon.ico")))
         except tk.TclError:
             pass
+
+    def _label(self, parent, key, widget=ttk.Label, **options):
+        control = widget(parent, **options)
+        self.labels[key] = control
+        return control
+
+    def _build_ui(self):
+        style = ttk.Style(self.root)
+        if "vista" in style.theme_names():
+            style.theme_use("vista")
         style.configure(".", font=("Microsoft YaHei UI", 10))
         style.configure("Card.TFrame", background="#ffffff")
         style.configure("Header.TFrame", background="#12314f")
@@ -707,307 +701,299 @@ class App:
         style.configure("SubTitle.TLabel", background="#12314f", foreground="#b8d4e8")
         style.configure("Section.TLabel", background="#ffffff", foreground="#12314f",
                         font=("Microsoft YaHei UI", 11, "bold"))
-        style.configure("Hint.TLabel", background="#ffffff", foreground="#6b7c8f",
-                        font=("Microsoft YaHei UI", 9))
+        style.configure("Hint.TLabel", background="#ffffff", foreground="#526477")
         style.configure("Status.TLabel", background="#ffffff", foreground="#247a57")
         style.configure("Primary.TButton", font=("Microsoft YaHei UI", 10, "bold"),
                         padding=(16, 8))
         style.configure("Secondary.TButton", padding=(12, 7))
 
-        # 顶部品牌栏
         header = ttk.Frame(self.root, style="Header.TFrame", padding=(22, 15))
         header.pack(fill=tk.X)
-        title_box = ttk.Frame(header, style="Header.TFrame")
-        title_box.pack(side=tk.LEFT)
-        ttk.Label(title_box, text=APP_NAME, style="Title.TLabel").pack(anchor=tk.W)
-        ttk.Label(
-            title_box, text="让公网与内网各走各的路 · 自动备份，随时恢复",
-            style="SubTitle.TLabel"
-        ).pack(anchor=tk.W, pady=(2, 0))
-        ttk.Button(header, text="使用说明  ?", command=self.show_help,
-                   style="Secondary.TButton").pack(side=tk.RIGHT, padx=(12, 0))
-        ttk.Label(header, text=f"v{APP_VERSION}", style="Header.TLabel").pack(
-            side=tk.RIGHT, pady=8
-        )
+        header.columnconfigure(0, weight=1)
+        self._label(header, "app_title", style="Title.TLabel").grid(row=0, column=0, sticky=tk.W)
+        self._label(header, "guide", ttk.Button, command=self.show_help,
+                    style="Secondary.TButton").grid(row=0, column=2, sticky=tk.E)
+        self._label(header, "tagline", style="SubTitle.TLabel", wraplength=510).grid(
+            row=1, column=0, sticky=tk.W, pady=(4, 0))
+        ttk.Label(header, text=f"v{APP_VERSION}", style="Header.TLabel").grid(
+            row=0, column=1, padx=12, sticky=tk.E)
+        lang_box = ttk.Frame(header, style="Header.TFrame")
+        lang_box.grid(row=1, column=1, columnspan=2, sticky=tk.E, pady=(4, 0))
+        self._label(lang_box, "language", style="Header.TLabel").pack(side=tk.LEFT, padx=(0, 8))
+        self.language_combo = ttk.Combobox(
+            lang_box, state="readonly", values=tuple(LANGUAGES.values()), width=12,
+            font=("Microsoft YaHei UI", 10))
+        self.language_combo.set(LANGUAGES[self.language])
+        self.language_combo.pack(side=tk.LEFT)
+        self.language_combo.bind("<<ComboboxSelected>>", self._switch_language)
 
-        # 参数卡片
         top = ttk.Frame(self.root, style="Card.TFrame", padding=(22, 16))
         top.pack(fill=tk.X, padx=18, pady=(18, 10))
-        ttk.Label(top, text="路由配置", style="Section.TLabel").grid(
-            row=0, column=0, columnspan=2, sticky=tk.W, pady=(0, 10)
-        )
+        top.columnconfigure(1, weight=1)
+        self._label(top, "config", style="Section.TLabel").grid(
+            row=0, columnspan=2, sticky=tk.W, pady=(0, 10))
 
-        # 外网网卡下拉
-        ttk.Label(top, text="外网网卡").grid(row=1, column=0, sticky=tk.W, pady=6)
-        self.wan_combo = ttk.Combobox(top, state="readonly", width=70, font=("Microsoft YaHei UI", 10))
+        self._label(top, "wan").grid(row=1, column=0, sticky=tk.W, pady=6)
+        self.wan_combo = ttk.Combobox(top, state="readonly", width=36, font=("Microsoft YaHei UI", 10))
         self.wan_combo.grid(row=1, column=1, sticky=tk.EW, padx=(14, 0), pady=6, ipady=3)
 
-        # 内网网卡下拉
-        ttk.Label(top, text="内网网卡").grid(row=2, column=0, sticky=tk.W, pady=6)
-        self.lan_combo = ttk.Combobox(top, state="readonly", width=70, font=("Microsoft YaHei UI", 10))
+        self._label(top, "lan").grid(row=2, column=0, sticky=tk.W, pady=6)
+        self.lan_combo = ttk.Combobox(top, state="readonly", width=36, font=("Microsoft YaHei UI", 10))
         self.lan_combo.grid(row=2, column=1, sticky=tk.EW, padx=(14, 0), pady=6, ipady=3)
 
-        # 内网目标网段输入
-        ttk.Label(top, text="内网目标网段").grid(row=3, column=0, sticky=tk.W, pady=6)
-        self.lan_net_var = tk.StringVar(value=DEFAULT_LAN_NETWORKS)
+        self._label(top, "networks").grid(row=3, column=0, sticky=tk.W, pady=6)
+        self.lan_net_var = tk.StringVar(master=self.root, value=DEFAULT_LAN_NETWORKS)
         ttk.Entry(top, textvariable=self.lan_net_var).grid(
-            row=3, column=1, sticky=tk.EW, padx=(14, 0), pady=6, ipady=4
-        )
-        ttk.Label(
-            top, text="多个网段请用英文分号分隔，例如：10.20.0.0/16;192.168.50.0/24",
-            style="Hint.TLabel"
-        ).grid(row=4, column=1, sticky=tk.W, padx=(14, 0), pady=(0, 2))
+            row=3, column=1, sticky=tk.EW, padx=(14, 0), pady=6, ipady=4)
+        self.network_hint = ttk.Label(top, style="Hint.TLabel", wraplength=470)
+        self.network_hint.grid(row=4, column=1, sticky=tk.W, padx=(14, 0), pady=(0, 2))
 
-        # 第二列允许拉伸
-        top.columnconfigure(1, weight=1)
+        actions = ttk.Frame(self.root, style="Card.TFrame", padding=(18, 8))
+        actions.pack(fill=tk.X, padx=18)
+        for column, (key, command) in enumerate((
+            ("refresh", self._refresh_interfaces), ("apply", self.on_apply),
+            ("restore", self.on_restore), ("clear", self._clear_log),
+        )):
+            style_name = "Primary.TButton" if key == "apply" else "Secondary.TButton"
+            self._label(actions, key, ttk.Button, command=command, style=style_name).grid(
+                row=0, column=column, sticky=tk.W, padx=(0, 8))
+        self.admin_status = ttk.Label(actions, style="Status.TLabel")
+        self.admin_status.grid(row=1, columnspan=4, sticky=tk.W, pady=(5, 0))
 
-        # 按钮区
-        btns = ttk.Frame(self.root, style="Card.TFrame", padding=(18, 10))
-        btns.pack(fill=tk.X, padx=18)
-
-        ttk.Button(btns, text="刷新网卡", command=self._refresh_interfaces,
-                   style="Secondary.TButton").pack(side=tk.LEFT, padx=(0, 8))
-        ttk.Button(btns, text="一键配置", command=self.on_apply,
-                   style="Primary.TButton").pack(side=tk.LEFT, padx=4)
-        ttk.Button(btns, text="恢复原路由", command=self.on_restore,
-                   style="Secondary.TButton").pack(side=tk.LEFT, padx=8)
-        ttk.Button(btns, text="清空日志", command=self._clear_log,
-                   style="Secondary.TButton").pack(side=tk.LEFT, padx=4)
-        # 右侧权限提示
-        admin_text = "● 已获得管理员权限" if is_admin() else "● 未获得管理员权限"
-        ttk.Label(btns, text=admin_text, style="Status.TLabel").pack(side=tk.RIGHT, padx=4)
-
-        # 日志区（带滚动条）
-        log_frame = ttk.LabelFrame(self.root, text="  操作日志  ", padding=8)
+        log_frame = self._label(self.root, "log_title", ttk.LabelFrame, padding=8)
         log_frame.pack(fill=tk.BOTH, expand=True, padx=18, pady=(12, 18))
-
-        # 只读多行文本框，自带滚动条
         self.log_text = scrolledtext.ScrolledText(
-            log_frame, wrap=tk.WORD, state="disabled",
+            log_frame, wrap=tk.WORD, state="disabled", width=50, height=7,
             font=("Consolas", 10), bg="#0f2233", fg="#d8e7f2",
-            insertbackground="#ffffff", relief=tk.FLAT, padx=10, pady=8
-        )
+            insertbackground="#ffffff", relief=tk.FLAT, padx=10, pady=8)
         self.log_text.pack(fill=tk.BOTH, expand=True)
 
-    def show_help(self):
-        """在程序内显示完整使用说明"""
-        win = tk.Toplevel(self.root)
-        win.title(f"{APP_NAME} - 使用说明")
-        win.geometry("780x650")
-        win.minsize(660, 500)
-        win.transient(self.root)
-        try:
-            win.iconbitmap(resource_path(os.path.join("assets", "app_icon.ico")))
-        except Exception:
-            pass
+    def _localize(self):
+        self.root.title(f"{self.t('app_title')}  v{APP_VERSION}")
+        for key, control in self.labels.items():
+            control.configure(text=self.t(key))
+        self.network_hint.configure(text=self.t("network_hint", example="10.20.0.0/16;192.168.50.0/24"))
+        self.admin_status.configure(text=self.t("admin_yes" if is_admin() else "admin_no"))
+        self.root.update_idletasks()
+        self.root.minsize(max(680, self.root.winfo_reqwidth()), max(500, self.root.winfo_reqheight()))
 
+    def _switch_language(self, _event=None):
+        selected = self.language_combo.current()
+        if selected < 0:
+            return
+        self.language = tuple(LANGUAGES)[selected]
+        self._localize()
+        self._update_adapter_choices(preserve_selection=True)
+        self._write_logs(self.log_history, replace=True)
+        if self.help_window is not None:
+            self._localize_help()
+
+    def show_help(self):
+        if self.help_window is not None:
+            self.help_window.lift()
+            return
+        win = self.help_window = tk.Toplevel(self.root)
+        win.geometry("780x650")
+        win.minsize(610, 420)
+        win.transient(self.root)
+        self._set_icon(win)
+        win.protocol("WM_DELETE_WINDOW", self._close_help)
+        win.bind("<Escape>", lambda _event: self._close_help())
         container = ttk.Frame(win, padding=16)
         container.pack(fill=tk.BOTH, expand=True)
-        ttk.Label(container, text="使用说明", font=("Microsoft YaHei UI", 16, "bold")).pack(anchor=tk.W)
-        ttk.Label(container, text="请先读完“如何选择网卡”和“恢复机制”，再执行配置。",
-                  foreground="#6b7c8f").pack(anchor=tk.W, pady=(2, 10))
-        text = scrolledtext.ScrolledText(
+        self.help_title = ttk.Label(container, font=("Microsoft YaHei UI", 16, "bold"))
+        self.help_title.pack(anchor=tk.W)
+        self.help_intro = ttk.Label(container, foreground="#526477", wraplength=540)
+        self.help_intro.pack(anchor=tk.W, pady=(2, 10))
+        self.help_text = scrolledtext.ScrolledText(
             container, wrap=tk.WORD, font=("Microsoft YaHei UI", 10),
-            padx=14, pady=12, relief=tk.FLAT, bg="#f4f7fb"
-        )
-        text.pack(fill=tk.BOTH, expand=True)
-        help_content = """【这个工具做什么】
-本工具把 Windows 的默认公网流量固定交给“外网网卡”，把指定内网网段交给“内网网卡”。配置前会自动备份相关路由，失败时尝试回滚，也可手动恢复最近一次备份。
+            padx=14, pady=12, relief=tk.FLAT, bg="#f4f7fb")
+        self.help_text.pack(fill=tk.BOTH, expand=True)
+        self.help_close = ttk.Button(container, command=self._close_help, style="Primary.TButton")
+        self.help_close.pack(anchor=tk.E, pady=(10, 0))
+        self._localize_help()
 
-【开始前】
-1. 适用于 Windows 10/11，需要管理员权限。
-2. 两块网卡应已连接，并能访问各自网关。
-3. 建议先退出 VPN、代理或其他会接管路由的软件。
-4. 若是远程操作，请确保修改路由不会切断当前远程连接。
+    def _localize_help(self):
+        self.help_window.title(self.t("guide_title"))
+        self.help_title.configure(text=self.t("guide"))
+        self.help_intro.configure(text=self.t("guide_intro"))
+        self.help_close.configure(text=self.t("close"))
+        position = self.help_text.yview()[0]
+        self.help_text.configure(state="normal")
+        self.help_text.delete("1.0", tk.END)
+        self.help_text.insert("1.0", self.t("guide_body"))
+        self.help_text.configure(state="disabled")
+        self.help_text.yview_moveto(position)
 
-【如何选择网卡】
-• 外网网卡：能访问互联网的接口，例如办公 Wi-Fi、家庭宽带或公网以太网。
-• 内网网卡：用于访问单位内网、设备网或专用网络的接口。
-• 下拉项格式为“网卡名称 [默认网关] (接口索引)”。
-• 两项不能选择同一网卡；两块网卡都必须检测到 IPv4 网关。
+    def _close_help(self):
+        self.help_window.destroy()
+        self.help_window = None
 
-【内网目标网段】
-默认包含 10.0.0.0/8、172.16.0.0/12、192.168.0.0/16。多个网段使用英文或中文分号分隔。建议按实际需求填写更精确的网段，例如 10.20.0.0/16，以免把原本应走外网的私网地址错误导向内网。
+    def _dialog(self, title, message, *, confirm=False, **values):
+        """Use app-owned buttons so their language does not depend on Windows."""
+        win = tk.Toplevel(self.root)
+        win.withdraw()
+        win.title(self.t(title))
+        win.transient(self.root)
+        win.resizable(False, False)
+        self._set_icon(win)
+        area = ttk.Frame(win, padding=18)
+        area.pack(fill=tk.BOTH, expand=True)
+        ttk.Label(area, text=self.t(message, **values), wraplength=390,
+                  justify=tk.LEFT).pack(anchor=tk.W)
+        buttons = ttk.Frame(area)
+        buttons.pack(anchor=tk.E, pady=(14, 0))
+        accepted = False
 
-【一键配置】
-1. 点击“刷新网卡”，确认网卡列表是最新的。
-2. 选择外网网卡和内网网卡。
-3. 检查内网目标网段。
-4. 点击“一键配置”，不要在执行期间关闭程序。
-5. 等待日志出现“==== 双网卡路由配置完成 ====”。守护阶段约需 7.5 秒，用于清除 DHCP 重新加入的错误默认路由。
+        def accept():
+            nonlocal accepted
+            accepted = True
+            win.destroy()
 
-配置结果：
-• 0.0.0.0/0 默认路由指向外网网关。
-• 填写的内网网段指向内网网关。
-• 路由为临时路由，Windows 重启后不会保留。
+        positive = ttk.Button(buttons, text=self.t("yes" if confirm else "ack"), command=accept)
+        positive.pack(side=tk.LEFT)
+        default = positive
+        if confirm:
+            default = ttk.Button(buttons, text=self.t("cancel"), command=win.destroy)
+            default.pack(side=tk.LEFT, padx=(8, 0))
+        win.bind("<Escape>", lambda _event: win.destroy())
+        def enter(_event):
+            focused = win.focus_get()
+            (focused if isinstance(focused, ttk.Button) else default).invoke()
+            return "break"
 
-【恢复原路由】
-点击“恢复原路由”会使用程序目录中最新的 route_backup_*.json 文件，先清理相关当前路由，再恢复备份内容。成功使用后的备份会被删除。若连续配置多次，每次仅能恢复到最近一次配置前的状态。
+        win.bind("<Return>", enter)
+        win.update_idletasks()
+        x = self.root.winfo_rootx() + (self.root.winfo_width() - win.winfo_reqwidth()) // 2
+        y = self.root.winfo_rooty() + (self.root.winfo_height() - win.winfo_reqheight()) // 2
+        win.geometry(f"+{max(0, x)}+{max(0, y)}")
+        win.deiconify()
+        win.wait_visibility()
+        win.grab_set()
+        default.focus_set()
+        self.root.wait_window(win)
+        return accepted
 
-【日志怎么看】
-“成功”表示命令已执行；“跳过/已存在”通常无需处理；“警告”表示部分操作未达到预期；出现“失败”或“异常”时，请不要反复配置，先尝试恢复并保存日志用于排查。
-
-【常见问题】
-• 未检测到网关：确认网卡已连接并重新“刷新网卡”；可用 --debug 运行源码查看解析结果。
-• 公网正常、内网不通：检查内网网关、目标网段和 route print -4 的实际结果。
-• 内网正常、公网不通：确认外网网卡选对且外网网关可达。
-• UAC 被取消：程序无法修改路由，请重新以管理员身份运行。
-• Windows Defender/SmartScreen 提示：这是未签名的独立工具，请仅从项目官方 Release 下载并自行核对来源。
-
-【安全提示】
-修改路由会短暂影响网络连接。本工具不修改 IP、DNS、防火墙或网卡启用状态。备份文件含本机路由与局域网地址信息，对外分享前请注意脱敏。
-"""
-        text.insert("1.0", help_content)
-        text.configure(state="disabled")
-        ttk.Button(container, text="我知道了", command=win.destroy,
-                   style="Primary.TButton").pack(anchor=tk.E, pady=(10, 0))
-
-    # ---------------------- 日志相关 ----------------------
-
-    def log(self, msg: str):
-        """线程安全地追加一条日志（通过队列）"""
-        self.log_queue.put(str(msg))
+    def log(self, key, **values):
+        self.log_queue.put((datetime.datetime.now().strftime("%H:%M:%S"), key, values))
 
     def _poll_log_queue(self):
-        """主线程定时轮询日志队列并写入 Text 控件"""
+        entries = []
         try:
-            # 一次循环把队列中所有消息取空
             while True:
-                msg = self.log_queue.get_nowait()
-                ts = datetime.datetime.now().strftime("%H:%M:%S")
-                # 临时启用编辑、写入、再禁用
-                self.log_text.configure(state="normal")
-                self.log_text.insert(tk.END, f"[{ts}] {msg}\n")
-                self.log_text.see(tk.END)
-                self.log_text.configure(state="disabled")
+                entries.append(self.log_queue.get_nowait())
         except queue.Empty:
             pass
-        # 每 100ms 轮询一次
-        self.root.after(100, self._poll_log_queue)
+        if entries:
+            self.log_history.extend(entries)
+            self._write_logs(entries)
+        self.log_poll = self.root.after(100, self._poll_log_queue)
 
-    def _clear_log(self):
-        """清空日志区"""
+    def _write_logs(self, entries, *, replace=False):
         self.log_text.configure(state="normal")
-        self.log_text.delete("1.0", tk.END)
+        if replace:
+            self.log_text.delete("1.0", tk.END)
+        for timestamp, key, values in entries:
+            self.log_text.insert(tk.END, f"[{timestamp}] {self.t(key, **values)}\n")
+        self.log_text.see(tk.END)
         self.log_text.configure(state="disabled")
 
-    # ---------------------- 网卡列表 ----------------------
+    def _clear_log(self):
+        self.log_history.clear()
+        self._write_logs([], replace=True)
 
     def _refresh_interfaces(self):
-        """刷新网卡列表并填充到下拉框"""
-        self.log("正在获取网卡信息 ...")
+        self.log("loading")
         try:
             self.interfaces = get_interfaces()
-        except Exception as e:
-            self.log(f"获取网卡失败: {e}")
+        except Exception as error:
+            self.log("load_error", detail=error)
             self.interfaces = []
-        # 构造显示文本：网卡名称 [网关IP] (接口索引)
-        items = []
-        for i in self.interfaces:
-            gw = i.get("gateway") or "无网关"
-            idx = i.get("idx") if i.get("idx") not in (None, "") else "?"
-            items.append(f"{i['name']} [{gw}] ({idx})")
-        # 更新下拉框选项
-        self.wan_combo["values"] = items
-        self.lan_combo["values"] = items
-        # 清空当前选中项（避免索引错位）
-        self.wan_combo.set("")
-        self.lan_combo.set("")
-        self.log(f"共发现 {len(items)} 个网卡")
+        self._update_adapter_choices()
+        self.log("adapters_found", count=len(self.interfaces))
 
-    # ---------------------- 权限检查 ----------------------
+    def _update_adapter_choices(self, *, preserve_selection=False):
+        items = [
+            self.t("adapter", name=adapter["name"], gateway=adapter.get("gateway") or self.t("no_gateway"),
+                   index=adapter["idx"] if adapter.get("idx") not in (None, "") else "?")
+            for adapter in self.interfaces
+        ]
+        for combo in (self.wan_combo, self.lan_combo):
+            selected = combo.current() if preserve_selection else -1
+            combo.configure(values=items)
+            if 0 <= selected < len(items):
+                combo.current(selected)
+            else:
+                combo.set("")
 
-    def _ensure_admin(self) -> bool:
-        """检查管理员权限；若无则提示提权重启"""
+    def _ensure_admin(self):
         if is_admin():
             return True
-        # 询问用户是否提权
-        if messagebox.askyesno(
-            "权限不足",
-            "本工具需要管理员权限才能修改路由表。\n是否以管理员身份重启？"
-        ):
-            run_as_admin()
-            self.root.destroy()
-            sys.exit(0)
+        if self._dialog("permission", "restart_prompt", confirm=True):
+            if run_as_admin(self.language) > 32:
+                self.root.destroy()
+            else:
+                self._dialog("permission", "elevation_failed")
         return False
 
-    # ---------------------- 按钮回调 ----------------------
-
     def on_apply(self):
-        """点击 一键配置 按钮"""
         if not self._ensure_admin():
             return
-        # 从下拉框选择获取索引
-        wi = self.wan_combo.current()
-        li = self.lan_combo.current()
+        wi, li = self.wan_combo.current(), self.lan_combo.current()
         if wi < 0 or li < 0:
-            messagebox.showwarning("提示", "请先选择外网网卡和内网网卡")
+            self._dialog("notice", "choose_both")
             return
         if wi == li:
-            messagebox.showwarning("提示", "外网网卡和内网网卡必须不同")
+            self._dialog("notice", "choose_different")
             return
-        wan = self.interfaces[wi]
-        lan = self.interfaces[li]
-        # 校验网关
-        if not wan.get("gateway"):
-            messagebox.showwarning("提示", f"外网网卡 [{wan['name']}] 未检测到默认网关")
+        wan, lan = self.interfaces[wi], self.interfaces[li]
+        for adapter, key in ((wan, "wan_gateway_missing"), (lan, "lan_gateway_missing")):
+            if not adapter.get("gateway"):
+                self._dialog("notice", key, name=adapter["name"])
+                return
+        if any(adapter.get("idx") in (None, "") for adapter in (wan, lan)):
+            self._dialog("notice", "index_missing")
             return
-        if not lan.get("gateway"):
-            messagebox.showwarning("提示", f"内网网卡 [{lan['name']}] 未检测到默认网关")
+        networks = self.lan_net_var.get().strip()
+        if not networks:
+            self._dialog("notice", "networks_missing")
             return
-        # 校验接口索引
-        if wan.get("idx") in (None, "") or lan.get("idx") in (None, ""):
-            messagebox.showwarning("提示", "未能获取网卡接口索引，请尝试刷新网卡")
-            return
-        # 校验内网网段
-        nets = self.lan_net_var.get().strip()
-        if not nets:
-            messagebox.showwarning("提示", "请输入内网目标网段")
-            return
-        # 用后台线程执行，避免阻塞 UI
         threading.Thread(
             target=apply_dual_routes,
-            args=(wan["idx"], wan["gateway"], lan["idx"], lan["gateway"], nets, self.log),
+            args=(wan["idx"], wan["gateway"], lan["idx"], lan["gateway"], networks, self.log),
             daemon=True,
         ).start()
 
     def on_restore(self):
-        """点击 恢复原路由 按钮"""
         if not self._ensure_admin():
             return
         backup_file = find_latest_backup()
-        # 没有备份则直接提示
         if not backup_file:
-            messagebox.showinfo("提示", "未找到任何备份文件，无法恢复")
+            self._dialog("notice", "no_backup")
             return
-        # 二次确认
-        if not messagebox.askyesno(
-            "确认恢复",
-            f"将从备份文件恢复路由表：\n{os.path.basename(backup_file)}\n\n是否继续？"
-        ):
-            return
-        # 后台线程执行
-        threading.Thread(target=restore_routes, args=(self.log,), daemon=True).start()
+        if self._dialog("restore_confirm", "restore_prompt", confirm=True,
+                        file=os.path.basename(backup_file)):
+            threading.Thread(target=restore_routes, args=(self.log,), daemon=True).start()
 
 
 # ============================================================================
 # 程序入口
 # ============================================================================
 
-def _debug_dump():
+def _debug_dump(language=DEFAULT_LANGUAGE):
     """命令行调试：打印 ipconfig 解析结果，便于排查网卡识别问题"""
-    print("===== netsh 接口索引映射 =====")
+    print(translate(language, "debug_indexes"))
     for name, idx in _get_netsh_indexes().items():
         print(f"  [{idx}] {name}")
     print()
-    print("===== get_interfaces 解析结果 =====")
+    print(translate(language, "debug_adapters"))
     ifs = get_interfaces()
     if not ifs:
-        print("  (未解析到任何网卡)")
+        print(translate(language, "debug_empty"))
     for i in ifs:
         print(f"  {i}")
     print()
-    print("===== ipconfig /all 原始输出（默认网关相关行） =====")
+    print(translate(language, "debug_raw"))
     code, out, _ = run_command(["ipconfig", "/all"])
     # 上下文 1 行打印有"默认网关"或"Default Gateway"的行
     lines = out.splitlines()
@@ -1024,31 +1010,21 @@ def _debug_dump():
 
 def main():
     """程序入口：检查管理员权限并启动主窗口"""
-    # 命令行调试支持：python script.py --debug
+    language = DEFAULT_LANGUAGE
+    for arg in sys.argv[1:]:
+        if arg.startswith("--lang=") and arg[7:] in LANGUAGES:
+            language = arg[7:]
     if "--debug" in sys.argv[1:]:
-        _debug_dump()
+        _debug_dump(language)
         return
-    # 启动时若非管理员，自动尝试提权重启
-    if not is_admin():
-        ret = run_as_admin()
-        # ShellExecuteW 返回值 > 32 表示成功提权（新进程已启动），当前进程退出
-        if ret > 32:
-            sys.exit(0)
-        # 提权失败：弹窗告知，但仍以普通权限启动 UI（部分功能将不可用）
-        try:
-            tmp = tk.Tk()
-            tmp.withdraw()
-            messagebox.showerror(
-                "权限不足",
-                "未能获得管理员权限，路由相关操作将无法执行。\n请右键以管理员身份运行。"
-            )
-            tmp.destroy()
-        except Exception:
-            pass
+    elevated = is_admin()
+    if not elevated and run_as_admin(language) > 32:
+        return
 
-    # 创建并运行主窗口
     root = tk.Tk()
-    App(root)
+    app = App(root, language)
+    if not elevated:
+        root.after_idle(lambda: app._dialog("permission", "elevation_failed"))
     root.mainloop()
 
 
